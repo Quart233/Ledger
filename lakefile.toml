@@ -1,0 +1,9 @@
+name = "meal_ledger"
+version = "0.1.0"
+packagesDir = ".lake/packages"
+defaultTargets = ["MealLedger"]
+
+[[lean_lib]]
+name = "MealLedger"
+srcDir = "."
+
