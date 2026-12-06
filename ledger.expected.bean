@@ -1,9 +1,0 @@
-option "title" "MealLedger (Lean 内核生成)"
-option "operating_currency" "CNY"
-
-1970-01-01 open Expenses:Retail       CNY
-1970-01-01 open Assets:Bank           CNY
-
-2026-12-01 * "美宜佳"
-  Expenses:Retail:美宜佳  35.00 CNY
-  Assets:Bank  -35.00 CNY
