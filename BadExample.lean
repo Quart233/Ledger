@@ -1,10 +1,13 @@
 /-
-反例：试图用「美宜佳（convenience）」构造一个 salary 收入事件。
+反例：试图用「美宜佳（retail）」构造一个 salary 收入事件。
 预期：Lean 类型检查器直接拒绝，编译不过。
 
 跑法：lake env lean BadExample.lean
-期望结果：报错，提示 Event.salary 需要 m.kind = employer，
-但 meiyijia.kind 是 convenience，无法统一。
+期望结果：
+  error: don't know how to synthesize placeholder
+  context: ⊢ meiyijia.sector = MerchantSector.employer
+美宜佳的 sector 是 retail，给不出这份证明。salary 的结果类型是
+Event .employer，不是先造出 Event meiyijia.sector 再对注解。
 -/
 import MealLedger
 
@@ -12,16 +15,15 @@ namespace MealLedger.BadExample
 
 open MealLedger
 
-/-- 美宜佳：kind = convenience -/
-def meiyijia : Merchant := { name := "美宜佳", kind := .convenience }
+/-- 美宜佳：sector = retail -/
+def meiyijia : Merchant := { name := "美宜佳", sector := .retail }
 
 /--
 下面这一行是「常识违规」在类型层的等价物：
-想让便利店出现在收入侧，就必须能构造一个 Event.employer，
-但 Event.salary 的证明参数要求 m.kind = employer，
-而 meiyijia.kind 实际是 convenience —— 类型检查器拒绝。
+salary 的结果类型就是 Event .employer，构造它还要一份
+m.sector = employer。美宜佳的 sector 是 retail，这份证明综合不出来。
 -/
-def illegal : Event MerchantKind.employer :=
+def illegal : Event MerchantSector.employer :=
   Event.salary meiyijia 100000 ?_
 
 end MealLedger.BadExample

@@ -1,0 +1,13 @@
+merchant,sector,retail_sub,note,budget_hint,first_seen
+美宜佳,retail,convenience,日用品零食,300,2026-12-01
+全家,retail,convenience,早餐饮料,200,2026-12-01
+7-Eleven,retail,convenience,应急零食,150,2026-12-02
+星巴克,retail,cafe,工作日咖啡,400,2026-12-03
+瑞幸,retail,cafe,平价咖啡,200,2026-12-03
+山姆,retail,supermarket,大采购,1000,2026-12-05
+盒马,retail,supermarket,生鲜日用,600,2026-12-05
+美团外卖,retail,restaurant,外卖正餐,500,2026-12-04
+京东,retail,ecommerce,网购杂项,800,2026-12-06
+淘宝,retail,ecommerce,网购杂项,800,2026-12-06
+招行代扣,financial,,信用卡还款,,2026-12-06
+Acme Corp,employer,,工资代发,,2026-12-05

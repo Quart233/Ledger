@@ -7,3 +7,7 @@ defaultTargets = ["MealLedger"]
 name = "MealLedger"
 srcDir = "."
 
+[[lean_exe]]
+name = "meal-entries"
+root = "BeanEmitter"
+

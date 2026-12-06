@@ -1,49 +1,112 @@
-# MealLedger · 依赖类型把「美宜佳不该出现在 Income」变成编译错误
+# MealLedger · 用依赖类型把「零售商户不该出现在 Income」变成编译错误
 
 一个最小可运行的 Lean 4 骨架，展示如何把规则表里的「禁令 + 一句给人的旁白」
 升级为「构造子层面的类型约束」——违反它不是被事后解释，而是**编译不过**。
+产物是标准 Beancount 账本，可直接接 `bean-check` 校验、`fava` 查看、
+Pandas 消费期 join 外部维表做聚合。
 
 ## 文件
 
 | 文件 | 作用 |
 |---|---|
-| `MealLedger.lean` | 主代码：`MerchantKind` / `Event` / `Entry` / `mkEntry` + 4 条定理 |
-| `BadExample.lean` | 反例：试图用便利店构造工资收入事件，预期类型检查失败 |
-| `lakefile.toml` | Lake 项目描述：根库 `MealLedger`（仅用 Lean 核心，无外部依赖） |
+| `MealLedger.lean` | 主代码：`MerchantSector` / `Event` / `Entry` / `mkEntry` + 定理 |
+| `BadExample.lean` | 反例：试图让零售商户（美宜佳）发工资，预期类型检查失败 |
+| `BeanEmitter.lean` | 把已证明的 `Entry` 渲染成 Beancount 文本，产出 `ledger.bean` |
+| `lakefile.toml` | Lake 项目描述（仅用 Lean 核心，无外部依赖；含 `meal-entries` 可执行） |
 | `lean-toolchain` | Lean 工具链版本锁定（lean4:v4.15.0） |
+| `ledger.expected.bean` | 预期产物对照物，用于核对 emitter 输出 |
 
 ## 设计要点
 
-1. `MerchantKind` 是**唯一需要人工/AI 注入的经验判断层**——「美宜佳是 convenience」这行是公理，不证明。
-2. `Event : MerchantKind → Type` 是索引族，构造子把「商户类别 → 允许的科目方向」绑死：
-   - `expense` 只产出 `Event convenience`
-   - `salary` 只产出 `Event employer`
-   - `creditRepay` 只产出 `Event bank`
-3. `mkEntry` 是**唯一**的分录生成器；`Entry` 类型里内嵌 `balanced` 字段，
+1. **`MerchantSector` 是内核唯一需要的人工/AI 经验判断层**，只编码准入
+   所需的最小分类：`retail / financial / government / employer / person`。
+   「美宜佳 ∈ retail」这行是公理，不证明； retail 下面的便利店 / 咖啡馆 /
+   超市等细分（RetailSub）**不进类型**，外移到 `merchant_remarks.csv`。
+
+2. **`Event : MerchantSector → Type` 是索引族（indexed family）**，构造子把
+   「商户 sector → 允许的事件方向」焊死：
+   - `expense` 落在商户自己的 sector 上，且 `m.sector ≠ .employer` —— 零售、银行、政府、个人都能消费
+   - `salary` 只落在 `Event .employer`，前提是证明 `m.sector = .employer`
+   - `creditRepay` 只落在 `Event .financial`，前提是证明 `m.sector = .financial`
+
+   证明把商户焊到结果索引上。证不出来，这项就不存在，而不是先得到一条
+   `Event m.sector` 再和注解对不上。禁令挂在 sector 层，覆盖整个 retail 家族；
+   美宜佳只是被顺带覆盖的一个实例。
+
+3. **`mkEntry` 是唯一的分录生成器**；`Entry` 类型里内嵌 `balanced` 字段，
    不平衡的分录在 Lean 里构造不出来。
-4. 4 条定理把业务语义钉在类型层：
+
+4. **定理把业务语义钉在类型层**：
    - `expense_debit_is_expense` / `salary_credit_is_income`：方向固定
-   - `mkEntry_balanced`：任何事件都借贷相等
-   - `expense_never_income`：**消费事件永远不会落到 Income:Salary**（这就是「美宜佳不该出现在收入」的结构化表达）
+   - `mkEntry_balanced`：任何事件都借贷相等（结构层勾稽）
+   - `expense_never_income`：**消费事件产出的分录，借贷两腿都不可能落在
+     `Income:Salary`** —— 这就是「美宜佳不该出现在收入」的结构化表达
+
+5. **展示细分外移到维表 join**。`.bean` 只保留 merchant 名作展示主键；
+   `retail_sub` / `note` / `budget_hint` 等字段躺在 `merchant_remarks.csv`，
+   消费期用 Pandas 以 merchant name 为外键 left join。加列不动内核。
 
 ## 跑法
 
 ```bash
 # 1. 装 elan（Lean 版本管理器，见 https://leanprover.github.io/elan/）
-#    进入项目目录后，工具链会按 lean-toolchain 自动下载 lean4:v4.15.0
-lake build                    # 主模块应编译通过
+#    进入项目目录后，工具链按 lean-toolchain 自动下载 lean4:v4.15.0
+lake build MealLedger          # 主模块应编译通过
 
 # 2. 验证反例被拒绝
 lake env lean BadExample.lean
-# 期望：非零退出，报错大意是
-#   don't know how to synthesize placeholder
-#   ⊢ meiyijia.kind = MerchantKind.employer
-# `?_` 是 Event.salary 的证明参数（m.kind = employer）。
-# meiyijia.kind 实际是 convenience，这个证明填不上。
+# 期望：
+#   error: don't know how to synthesize placeholder
+#   context:
+#   ⊢ meiyijia.sector = MerchantSector.employer
+# （美宜佳的 sector 是 .retail。salary 的结果类型就是 Event .employer，
+#   失败点是给不出 retail = employer 这份证明。）
+
+# 3. 生成 Beancount 账本
+lake build meal-entries
+./.lake/build/bin/meal-entries # 或 lake exe meal-entries
+                               # 或 lake env lean --run BeanEmitter.lean
+# 当前目录生成 ledger.bean，应与 ledger.expected.bean 一致
+
+# 4. 校验 + 查看
+bean-check ledger.bean         # 无输出 = 通过
+fava ledger.bean               # 浏览器打开 http://localhost:5000
+
+# 5. 消费期 join 维表做聚合（位置 B）
+python fava_retail_join.py     # 读 ledger.bean + merchant_remarks.csv
+                               # 出 by_merchant / by_sub / budget 视图
 ```
+
+## 分层边界（这套架构的含价值所在）
+
+| 层 | 关心维度 | 粒度 | 工具 | 谁在用 |
+|---|---|---|---|---|
+| 内核公理 | `sector` | 粗（retail / employer / …） | Lean 类型检查器 | 编译期 |
+| 记账与平衡 | 账户 / 金额 | 分录级 | Beancount + `bean-check` | 运行期 |
+| 展示细分 | `merchant.name` + 维表字段 | 细（美宜佳 / 便利店 / …） | Pandas join + fava | 消费期 |
+
+```plain
+[Lean 内核]   Merchant { name, sector }         ← 只有 sector 参与公理
+                     ↓ emitter
+[Beancount]   Expenses:Retail:Meiyijia 35 CNY   ← 按 merchant name 落叶子
+                     ↑ join on merchant name
+[外部维表]    merchant_remarks.csv
+              merchant,     retail_sub,  note,        ...
+              美宜佳,       convenience, 日用品/零食
+              星巴克,       cafe,        工作日咖啡
+              山姆,         supermarket, 大采购
+```
+
+**改任一层不惊动另外两层**：加新商户细分 → 改 CSV；加新 sector → 改 Lean；
+换报表工具 → 改消费脚本。
 
 ## 边界（必须诚实标注）
 
-DTT 保证的是「一旦承认美宜佳 ∈ convenience，那么它绝不会出现在 Income 里」这条
-**一致性**全程成立。它**不**保证「美宜佳到底是不是 convenience」——这一步仍是不可
-证明的经验判断，靠人工标注 + 黄金样例锚定。公理层没有消失，只是被压缩到最小且清晰可数。
+DTT 保证的是「一旦承认美宜佳 ∈ retail，那么它绝不会出现在 Income 里」这条
+**一致性**全程成立。它**不**保证「美宜佳到底是不是 retail」——这一步仍是不可
+证明的经验判断，靠人工标注 + 黄金样例锚定。公理层没有消失，只是被压缩到最小
+且清晰可数。
+
+同样保证不了：**账证相符**（账面 = 银行流水）、**账实相符**（账面 = 保险柜）
+这类依赖外部现实的勾稽，只能靠 `balance` 断言 + 人工对账兜底。形式化验证
+替代的是结构层的手工核对，不是现实层的判断。
