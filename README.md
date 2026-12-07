@@ -27,10 +27,10 @@ Pandas 消费期 join 外部维表做聚合，一样不落。
 |---|---|
 | `MealLedger.lean` | 主代码：`MerchantSector` / `Event` / `Entry` / `mkEntry` + 定理 |
 | `BadExample.lean` | 反例：试图让零售商户（美宜佳）发工资，预期类型检查失败 |
-| `BeanEmitter.lean` | 把已证明的 `Entry` 渲染成 Beancount 文本，产出 `ledger.bean` |
+| `BeanEmitter.lean` | CSV → Event 适配器（证明运行时构造）+ 把已证明的 `Entry` 渲染成 Beancount 文本，产出 `ledger.bean` |
+| `events.csv` | 经验层事件清单（5 列：kind,name,sector,date,amt），账本的唯一外部输入 |
 | `lakefile.toml` | Lake 项目描述（仅用 Lean 核心，无外部依赖；含 `meal-entries` 可执行） |
 | `lean-toolchain` | Lean 工具链版本锁定（lean4:v4.15.0） |
-| `ledger.expected.bean` | 预期产物对照物，用于核对 emitter 输出 |
 
 ## 设计要点
 
@@ -62,6 +62,17 @@ Pandas 消费期 join 外部维表做聚合，一样不落。
    `retail_sub` / `note` / `budget_hint` 等字段躺在 `merchant_remarks.csv`，
    消费期用 Pandas 以 merchant name 为外键 left join。加列不动内核。
 
+6. **外部输入用霍尔三元组收口：$\{P\}\; T(D)\; \{Q\}$，但 P 不是假设，是分支**。
+   经验层数据从 `events.csv` 注入（`RawRow` 是纯数据，不带证明），`parseCsv` 是
+   全函数：前置条件 P（五列齐全、sector 可识别、准入规则匹配）不成立走
+   `.error` 且不落盘，成立才进入 T 的定义域——被拒的行根本造不出 `Event`。
+   后置条件 Q 不靠断言——`balanced`、`expense_never_income` 焊在输出类型里，
+   构造即证明；证明本身由 `rfl` / `by simp` 在运行时归约产生（merchant 在
+   match 分支内以字面 sector 构造）。副作用全部关在 `main : IO Unit` 薄壳里，
+   T 的整个推理域都在纯函数空间，IO 只贡献 D。Haskell 给了这套架构
+   `$\{P\} T \{Q\}$` 的形状（ADT / Monad / parse, don't validate），
+   Lean 给了它机器可查的内容。
+
 ## 跑法
 
 ```bash
@@ -78,7 +89,7 @@ lake env lean BadExample.lean
 # （美宜佳的 sector 是 .retail。salary 的结果类型就是 Event .employer，
 #   失败点是给不出 retail = employer 这份证明。）
 
-# 3. 生成 Beancount 账本
+# 3. 生成 Beancount 账本（从 events.csv 读入事件清单，任一行被拒则不落盘）
 lake build meal-entries
 ./.lake/build/bin/meal-entries # 或 lake exe meal-entries
                                # 或 lake env lean --run BeanEmitter.lean
@@ -89,7 +100,7 @@ bean-check ledger.bean         # 无输出 = 通过
 fava ledger.bean               # 浏览器打开 http://localhost:5000
 
 # 5. 消费期 join 维表做聚合（位置 B）
-python fava_retail_join.py     # 读 ledger.bean + merchant_remarks.csv
+python reports/join_remarks.py # 读 ledger.bean + merchant_remarks.csv
                                # 出 by_merchant / by_sub / budget 视图
 ```
 
