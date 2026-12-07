@@ -234,8 +234,11 @@ def parseRow (r : RawRow) : Except String DatedFact :=
   | _ =>
       match r.kind, sectorFromString r.sector with
       | "expense", some .retail =>
-          let m : Merchant := { name := r.name, sector := .retail }
-          .ok (.ev ⟨_, { date := r.date, event := Event.expense m r.amt (by simp) }⟩)
+          if r.name.contains ' ' then
+            .error s!"row rejected: expense 商户名含空格无法作叶子科目 ({r.name})"
+          else
+            let m : Merchant := { name := r.name, sector := .retail }
+            .ok (.ev ⟨_, { date := r.date, event := Event.expense m r.amt (by simp) }⟩)
       | "salary", some .employer =>
           let m : Merchant := { name := r.name, sector := .employer }
           .ok (.ev ⟨_, { date := r.date, event := Event.salary m r.amt rfl }⟩)
@@ -245,11 +248,15 @@ def parseRow (r : RawRow) : Except String DatedFact :=
       | _, _ => .error s!
           "row rejected: kind={r.kind} name={r.name} sector={r.sector} (准入规则不匹配)"
 
-/-- 一行 CSV → RawRow；列数或金额格式不对即拒。 -/
+/-- 一行 CSV → RawRow；列数或金额格式不对即拒；
+    name 含双引号会打穿 beancount 引号语法，在这里拒收。 -/
 def parseLine (line : String) : Except String RawRow :=
   let fs := line.splitOn "," |>.map String.trim
   match fs, fs[4]?.bind String.toNat? with
-  | [kind, name, sector, date, _], some amt => .ok { kind, name, sector, date, amt }
+  | [kind, name, sector, date, _], some amt =>
+      if name.contains '"' then
+        .error s!"row rejected: name 含双引号会打穿 beancount 引号语法 ({line})"
+      else .ok { kind, name, sector, date, amt }
   | _, _ => .error s!"row rejected: need 5 columns kind,name,sector,date,amt ({line})"
 
 /-- CSV 全文 → 经验层事实清单。首行表头自动跳过；任一行被拒则整体失败（all-or-nothing）。 -/
