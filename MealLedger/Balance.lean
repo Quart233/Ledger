@@ -29,14 +29,19 @@ def deltaOf (e : Entry) (a : Account) : Int :=
 /--
 非零期初分录：存量数值来自对账单（经验公理），内核不猜数；
 唯一职责是把它做成借贷平衡的 Entry（等额对腿，balanced := rfl）。
-方向约定：opening 是该账户余额方向上的正量（资产侧为正），
-记入借方；贷方自动配平到 Equity:Opening-Balances。
-负债类账户的原有欠款方向由后续经验事件细化，本生成器先覆盖资产侧。
+方向约定：资产/费用类账户的存量记借方（余额方向为正）；
+负债类账户的存量是欠款，记贷方（余额为负，符合 Beancount
+负债负数惯例）；配平腿固定为 Equity:Opening-Balances。
 -/
-def mkOpeningEntry (a : Account) (opening : Nat) : Entry :=
-  { debit  := { account := a, amount := opening }
-    credit := { account := Account.openingBalances, amount := opening }
-    balanced := rfl }
+def mkOpeningEntry : Account → Nat → Entry
+  | Account.liabilityCredit, opening =>
+      { debit  := { account := Account.openingBalances, amount := opening }
+        credit := { account := Account.liabilityCredit,  amount := opening }
+        balanced := rfl }
+  | a, opening =>
+      { debit  := { account := a, amount := opening }
+        credit := { account := Account.openingBalances, amount := opening }
+        balanced := rfl }
 
 /--
 账本事实流：已过检的事件（内核侧）与非零期初（经验公理）统一为 Entry
@@ -80,11 +85,16 @@ theorem balance_eq_append (facts : List LedgerFact) (f : LedgerFact) (a : Accoun
 
 /-- 非零期初分录天然平衡：balanced 字段由构造直接给出，无需事后校验。 -/
 theorem mkOpeningEntry_balanced (a : Account) (amt : Nat) :
-    (mkOpeningEntry a amt).debit.amount = (mkOpeningEntry a amt).credit.amount := rfl
+    (mkOpeningEntry a amt).debit.amount = (mkOpeningEntry a amt).credit.amount := by
+  cases a <;> rfl
 
-/-- 期初公理对账户余额的贡献就是它声称的存量（权益配平腿自身镜像为 0）。 -/
+/--
+期初公理对账户余额的贡献就是它声称的存量：资产/费用侧为正，
+负债侧为负（欠款）；权益配平腿自身镜像为 0。
+-/
 theorem balanceAfter_opening (a : Account) (amt : Nat) (h : a ≠ Account.openingBalances) :
-    balanceAfter [LedgerFact.opening a amt] a = (amt : Int) := by
+    balanceAfter [LedgerFact.opening a amt] a
+      = if a = Account.liabilityCredit then -(amt : Int) else (amt : Int) := by
   cases a <;> simp_all [balanceAfter, factEntry, mkOpeningEntry, deltaOf]
 
 /-! ## 账本状态：Option 建模开户，首触即开户 -/
