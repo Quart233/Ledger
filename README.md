@@ -62,16 +62,17 @@ Pandas 消费期 join 外部维表做聚合，一样不落。
    `retail_sub` / `note` / `budget_hint` 等字段躺在 `merchant_remarks.csv`，
    消费期用 Pandas 以 merchant name 为外键 left join。加列不动内核。
 
-6. **外部输入用霍尔三元组收口：$\{P\}\; T(D)\; \{Q\}$，但 P 不是假设，是分支**。
-   经验层数据从 `events.csv` 注入（`RawRow` 是纯数据，不带证明），`parseCsv` 是
-   全函数：前置条件 P（五列齐全、sector 可识别、准入规则匹配）不成立走
-   `.error` 且不落盘，成立才进入 T 的定义域——被拒的行根本造不出 `Event`。
-   后置条件 Q 不靠断言——`balanced`、`expense_never_income` 焊在输出类型里，
-   构造即证明；证明本身由 `rfl` / `by simp` 在运行时归约产生（merchant 在
-   match 分支内以字面 sector 构造）。副作用全部关在 `main : IO Unit` 薄壳里，
-   T 的整个推理域都在纯函数空间，IO 只贡献 D。Haskell 给了这套架构
-   `$\{P\} T \{Q\}$` 的形状（ADT / Monad / parse, don't validate），
-   Lean 给了它机器可查的内容。
+6. **外部输入用霍尔三元组收口：$\{P\}\; T(D)\; \{Q\}$，规格住在内核，不在校验层**。
+   P 是内核命题：`Event` 构造子内嵌的证明义务（`m.sector ≠ .employer` 等），
+   以及由它们一次证出、对任意事件成立的定理（`balanced`、`expense_never_income`）。
+   CSV 只是外部世界递进来的未类型化数据 D；`parseRow` / `parseCsv` 就是 T(D)
+   算子——把 D 变成带证明的输入：逐分支 discharge P（merchant 在 match 分支内
+   以字面 sector 构造，`rfl` / `by simp` 运行时归约出证明），discharge 不了就
+   返回 `.error` 且不落盘。五列齐全、sector 字符串可识别这些检查只是算子的
+   卫语句，决定走哪个分支；准入与否最终由「造不造得出 P 的证明」裁决。
+   于是三元组编译期一次证完、对所有 D 生效：内核定理就是 `{P} T {Q}` 的验证
+   本身，运行期不做推理，只做证明的生产。副作用关在 `main : IO Unit` 薄壳里，
+   T 的推理域全在纯函数空间，IO 只贡献 D。Haskell 给了形状，Lean 给了内容。
 
 ## 跑法
 
