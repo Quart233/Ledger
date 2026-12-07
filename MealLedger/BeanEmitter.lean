@@ -13,6 +13,7 @@ BeanEmitter：把被证明过的内核产出的 Entry 渲染成 Beancount 文本
 在事件清单里的首次出现日期（内核大科目与零售叶子同法，见 emitOpensFromLegs）。
 -/
 import MealLedger
+import MealLedger.Balance
 import Std.Data.HashMap
 
 namespace MealLedger.BeanEmitter
@@ -77,17 +78,36 @@ structure DatedEvent (s : MerchantSector) where
   date  : String
   event : Event s
 
+/--
+经验层的账本事实：已过检事件，或非零期初公理（对账单给的存量，
+数值不进内核）。两者都带日期；内核侧余额归约剥掉日期（LedgerFact），
+这里保留它渲染 open / 期初分录用。
+-/
+inductive DatedFact where
+  | ev (de : Σ s, DatedEvent s) : DatedFact
+  | opening (a : Account) (date : String) (amt : Nat) : DatedFact
+
+/-- 经验层事实 → 内核事实（剥日期）。余额归约 / CanClose 都在内核侧。 -/
+def toLedgerFact : DatedFact → LedgerFact
+  | .ev ⟨_, d⟩ => .ev d.event
+  | .opening a _ amt => .opening a amt
+
+/-- 经验层事实清单 → 内核事实清单。 -/
+def toKernelFacts : List DatedFact → List LedgerFact :=
+  fun facts => facts.map toLedgerFact
+
 /-- 消费事件的商户名。只有这些名字会被拼进 Expenses:Retail 叶子。 -/
 def expenseMerchantName : (Σ s, DatedEvent s) → Option String
   | ⟨_, d⟩ => match d.event with
     | Event.expense _ _ _ => some (eventMerchant d.event).name
     | _ => none
 
-/-- 一条已过检事件 → 零售叶子账户的带日期单腿：(date, Expenses:Retail:商户名)。 -/
-def datedLeafLegs : (Σ s, DatedEvent s) → List (String × String)
-  | ⟨_, d⟩ => match d.event with
+/-- 一条经验层事实 → 零售叶子账户的带日期单腿：(date, Expenses:Retail:商户名)。 -/
+def datedLeafLegs : DatedFact → List (String × String)
+  | .ev ⟨_, d⟩ => match d.event with
     | Event.expense _ _ _ => [(d.date, retailLeaf (eventMerchant d.event).name)]
     | _ => []
+  | .opening _ _ _ => []
 
 /-- Beancount 的 option 配置段（记账本标题 + 本位币）。 -/
 def beanFileConfig : String := String.intercalate "\n"
@@ -119,20 +139,48 @@ def emitOpensFromLegs (legPairs : List (String × String)) : String :=
     |>.map fun (account, firstDate) => s!"{firstDate} open {account} CNY"
   String.intercalate "\n" lines
 
-/--
-从已过检的事件清单中，自动提取每个账户的最早出现日期并生成 open 声明。
-注意日期取自经验层的 DatedEvent：日期不进 Entry 类型（分工边界不变），
-所以这里吃事件清单而不是裸 List Entry。
--/
-def emitOpenDirectives (evs : List (Σ s, DatedEvent s)) : String :=
-  emitOpensFromLegs (evs.flatMap datedLegs)
+/-- 一条经验层事实 → 带日期的内核账户双腿。期初两条腿（含权益配平腿）
+都算触达，open 日期自动取首次出现（通常是期初日）。 -/
+def datedFactLegs : DatedFact → List (String × String)
+  | .ev de => datedLegs de
+  | .opening a date amt =>
+      let e := mkOpeningEntry a amt
+      [ (date, accountName e.debit.account)
+      , (date, accountName e.credit.account)
+      ]
 
-/-- 对任意事件清单渲染整份 .bean。样例清单见 examples/SampleEvents.lean。 -/
-def renderEvents (evs : List (Σ s, DatedEvent s)) : String :=
-  let kernelOpens := emitOpenDirectives evs
-  let leafOpens := emitOpensFromLegs (evs.flatMap datedLeafLegs)
-  let txns := evs.map fun ⟨_, d⟩ => renderEvent d.date d.event
-  String.intercalate "\n" ([beanFileConfig, "", kernelOpens, leafOpens, ""] ++ txns)
+/--
+从经验层事实清单中，自动提取每个账户的最早出现日期并生成 open 声明。
+注意日期取自经验层（DatedFact）：日期不进 Entry 类型（分工边界不变），
+所以这里吃事实清单而不是裸 List Entry。非零期初日早于首笔交易时，
+账户 open 自动落在期初日。
+-/
+def emitOpenDirectives (facts : List DatedFact) : String :=
+  emitOpensFromLegs (facts.flatMap datedFactLegs)
+
+/--
+非零期初 → Beancount 期初初始化分录。借贷两腿由内核 mkOpeningEntry
+配平（权益腿固定 Equity:Opening-Balances）；不带商户叶子。
+-/
+def renderOpeningFact (date : String) (a : Account) (amt : Nat) : String :=
+  let e := mkOpeningEntry a amt
+  String.intercalate "\n"
+    [ s!"{date} * \"期初余额\""
+      , s!"  {accountName e.debit.account}  {centsToStr e.debit.amount} CNY"
+      , s!"  {accountName e.credit.account}  -{centsToStr e.credit.amount} CNY"
+      , "" ]
+
+/-- 对任意经验层事实清单渲染整份 .bean。样例清单见 examples/SampleEvents.lean。 -/
+def renderEvents (facts : List DatedFact) : String :=
+  let kernelOpens := emitOpenDirectives facts
+  let leafOpens := emitOpensFromLegs (facts.flatMap datedLeafLegs)
+  let openingTxns := facts.filterMap fun
+    | .opening a date amt => some (renderOpeningFact date a amt)
+    | .ev _ => none
+  let txns := facts.filterMap fun
+    | .ev ⟨_, d⟩ => some (renderEvent d.date d.event)
+    | .opening _ _ _ => none
+  String.intercalate "\n" ([beanFileConfig, "", kernelOpens, leafOpens, ""] ++ openingTxns ++ txns)
 
 /-! ## CSV 输入：经验层注入的文件形态 -/
 
@@ -144,14 +192,14 @@ CSV → Event 的适配器。边界与旧分工一致：
 - 准入失败返回 Except 错误，该行根本造不出 Event，不进入 renderEvents 的定义域。
 -/
 structure RawRow where
-  kind   : String          -- "expense" / "salary" / "creditRepay"
-  name   : String
-  sector : MerchantSector  -- 由 sectorFromString 从 CSV 字符串转换而来
+  kind   : String          -- "expense" / "salary" / "creditRepay" / "opening"
+  name   : String          -- 事件行=商户名；opening 行=内核账户全名
+  sector : String          -- 事件行=商户 sector（sectorFromString 转）；opening 行须留空
   date   : String
   amt    : Nat             -- 单位分
   deriving Repr
 
-/-- sector 字符串 → 枚举；不认识的值在这里就被拒，不带证明往下走。 -/
+/-- sector 字符串 → 枚举；不认识的值在 parseRow 里被拒，不带证明往下走。 -/
 def sectorFromString : String → Option MerchantSector
   | "retail"     => some .retail
   | "financial"  => some .financial
@@ -160,33 +208,54 @@ def sectorFromString : String → Option MerchantSector
   | "person"     => some .person
   | _            => none
 
-/-- 原始字段 → Event（带运行时构造的证明）。准入规则表在 match 里逐条兑现。 -/
-def parseRow (r : RawRow) : Except String (Σ s, DatedEvent s) :=
-  match r.kind, r.sector with
-  | "expense", .retail =>
-      let m : Merchant := { name := r.name, sector := .retail }
-      .ok ⟨_, { date := r.date, event := Event.expense m r.amt (by simp) }⟩
-  | "salary", .employer =>
-      let m : Merchant := { name := r.name, sector := .employer }
-      .ok ⟨_, { date := r.date, event := Event.salary m r.amt rfl }⟩
-  | "creditRepay", .financial =>
-      let m : Merchant := { name := r.name, sector := .financial }
-      .ok ⟨_, { date := r.date, event := Event.creditRepay m r.amt rfl }⟩
-  | _, _ => .error s!
-      "row rejected: kind={r.kind} name={r.name} sector={reprStr r.sector} (准入规则不匹配)"
+/-- 内核账户全名 → 枚举（opening 行用）；与 accountName 同一张映射表。 -/
+def accountFromString : String → Option Account
+  | "Expenses:Retail"        => some .expensesRetail
+  | "Expenses:Shopping"      => some .expensesShopping
+  | "Income:Salary"          => some .incomeSalary
+  | "Assets:Bank"            => some .assetBank
+  | "Liabilities:CreditCard" => some .liabilityCredit
+  | _                        => none
+
+/--
+原始字段 → DatedFact。准入规则表在 match 里逐条兑现：
+- opening：非零期初是经验公理（对账单给数），内核不猜；账户必须解析成
+  合法内核科目，sector 列必须留空；分录由 mkOpeningEntry 配平；
+- expense/salary/creditRepay：与旧规则一致——证明在分支内以字面
+  sector 构造，rfl / by simp 才能归约；不匹配即拒。
+-/
+def parseRow (r : RawRow) : Except String DatedFact :=
+  match r.kind with
+  | "opening" =>
+      if r.sector != "" then
+        .error s!"row rejected: opening 行 sector 列须留空 ({r.kind},{r.name},{r.sector},{r.date},{r.amt})"
+      else
+        match accountFromString r.name with
+        | some a => .ok (.opening a r.date r.amt)
+        | none   => .error s!"row rejected: opening 行账户不合法 \"{r.name}\" ({r.kind},{r.name},{r.sector},{r.date},{r.amt})"
+  | _ =>
+      match r.kind, sectorFromString r.sector with
+      | "expense", some .retail =>
+          let m : Merchant := { name := r.name, sector := .retail }
+          .ok (.ev ⟨_, { date := r.date, event := Event.expense m r.amt (by simp) }⟩)
+      | "salary", some .employer =>
+          let m : Merchant := { name := r.name, sector := .employer }
+          .ok (.ev ⟨_, { date := r.date, event := Event.salary m r.amt rfl }⟩)
+      | "creditRepay", some .financial =>
+          let m : Merchant := { name := r.name, sector := .financial }
+          .ok (.ev ⟨_, { date := r.date, event := Event.creditRepay m r.amt rfl }⟩)
+      | _, _ => .error s!
+          "row rejected: kind={r.kind} name={r.name} sector={r.sector} (准入规则不匹配)"
 
 /-- 一行 CSV → RawRow；列数或金额格式不对即拒。 -/
 def parseLine (line : String) : Except String RawRow :=
   let fs := line.splitOn "," |>.map String.trim
   match fs, fs[4]?.bind String.toNat? with
-  | [kind, name, sector, date, _], some amt =>
-      match sectorFromString sector with
-      | some s => .ok { kind, name, sector := s, date, amt }
-      | none   => .error s!"row rejected: unknown sector \"{sector}\" ({line})"
+  | [kind, name, sector, date, _], some amt => .ok { kind, name, sector, date, amt }
   | _, _ => .error s!"row rejected: need 5 columns kind,name,sector,date,amt ({line})"
 
-/-- CSV 全文 → 事件清单。首行表头自动跳过；任一行被拒则整体失败（all-or-nothing）。 -/
-def parseCsv (csv : String) : Except String (List (Σ s, DatedEvent s)) :=
+/-- CSV 全文 → 经验层事实清单。首行表头自动跳过；任一行被拒则整体失败（all-or-nothing）。 -/
+def parseCsv (csv : String) : Except String (List DatedFact) :=
   let lines := csv.splitOn "\n" |>.map String.trim |>.filter (fun l => l != "")
   let body := lines.drop 1  -- 首行固定为表头
   body.mapM parseLine >>= fun rows => rows.mapM parseRow
