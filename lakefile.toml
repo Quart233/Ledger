@@ -6,6 +6,8 @@ defaultTargets = ["MealLedger"]
 [[lean_lib]]
 name = "MealLedger"
 srcDir = "."
+# 默认只编根模块，子模块会被旧 olean 蒙混过关；这里把整棵树都纳入。
+globs = ["MealLedger", "MealLedger.+"]
 
 [[lean_exe]]
 name = "meal-entries"

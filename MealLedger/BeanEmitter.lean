@@ -9,9 +9,11 @@ BeanEmitter：把被证明过的内核产出的 Entry 渲染成 Beancount 文本
 金额格式化，以及把 merchant name 追加成 Expenses:Retail 叶子科目
 （纯展示层细化，不影响内核任何不变量）。
 叶子科目另写一条 open：Beancount 不把父账户的 open 继承给子账户，
-缺了它 bean-check 会报 unknown account。
+缺了它 bean-check 会报 unknown account。open 日期一律取该账户
+在事件清单里的首次出现日期（内核大科目与零售叶子同法，见 emitOpensFromLegs）。
 -/
 import MealLedger
+import Std.Data.HashMap
 
 namespace MealLedger.BeanEmitter
 
@@ -78,33 +80,58 @@ structure DatedEvent (s : MerchantSector) where
 def expenseMerchantName : (Σ s, DatedEvent s) → Option String
   | ⟨_, d⟩ => match d.event with
     | Event.expense _ _ _ => some (eventMerchant d.event).name
-    | Event.salary _ _ _ => none
-    | Event.creditRepay _ _ _ => none
+    | _ => none
 
-/--
-给实际出现的零售叶子补 open，并按首次出现去重。
-同一账户写两条 open，bean-check 会报 duplicate open。
--/
-def retailLeafOpens (evs : List (Σ s, DatedEvent s)) : List String :=
-  let names := (evs.filterMap expenseMerchantName).eraseDups
-  names.map fun n => s!"1970-01-01 open {retailLeaf n} CNY"
+/-- 一条已过检事件 → 零售叶子账户的带日期单腿：(date, Expenses:Retail:商户名)。 -/
+def datedLeafLegs : (Σ s, DatedEvent s) → List (String × String)
+  | ⟨_, d⟩ => match d.event with
+    | Event.expense _ _ _ => [(d.date, retailLeaf (eventMerchant d.event).name)]
+    | _ => []
 
-def beanHeader : String := String.intercalate "\n"
+/-- Beancount 的 option 配置段（记账本标题 + 本位币）。 -/
+def beanFileConfig : String := String.intercalate "\n"
   [ "option \"title\" \"MealLedger (Lean 内核生成)\""
   , "option \"operating_currency\" \"CNY\""
-  , ""
-  , "1970-01-01 open Expenses:Retail         CNY"
-  , "1970-01-01 open Expenses:Shopping       CNY"
-  , "1970-01-01 open Income:Salary           CNY"
-  , "1970-01-01 open Assets:Bank             CNY"
-  , "1970-01-01 open Liabilities:CreditCard  CNY"
   ]
+
+/-- 一条已过检事件 → 带日期的借贷两腿：(date, accountName)。 -/
+def datedLegs : (Σ s, DatedEvent s) → List (String × String)
+  | ⟨_, d⟩ => let e := mkEntry d.event
+    [ (d.date, accountName e.debit.account)
+    , (d.date, accountName e.credit.account)
+    ]
+
+/--
+open 声明渲染的纯核心：吃 (date, account) 双腿，按账户取最早日期后
+排序输出成标准 Beancount open 语句。假设日期是 ISO YYYY-MM-DD，
+字典序即时间序，可直接比大小。同一账户写两条 open 会被这里的
+按账户聚合去重，bean-check 不会报 duplicate open。
+-/
+def emitOpensFromLegs (legPairs : List (String × String)) : String :=
+  let earliestMap : Std.HashMap String String :=
+    legPairs.foldl (init := {}) fun acc (date, account) =>
+      match acc[account]? with
+      | none => acc.insert account date
+      | some oldDate => if date < oldDate then acc.insert account date else acc
+  let lines := earliestMap.toList
+    |>.mergeSort (fun a b => a.1 < b.1)
+    |>.map fun (account, firstDate) => s!"{firstDate} open {account} CNY"
+  String.intercalate "\n" lines
+
+/--
+从已过检的事件清单中，自动提取每个账户的最早出现日期并生成 open 声明。
+注意日期取自经验层的 DatedEvent：日期不进 Entry 类型（分工边界不变），
+所以这里吃事件清单而不是裸 List Entry。
+-/
+def emitOpenDirectives (evs : List (Σ s, DatedEvent s)) : String :=
+  emitOpensFromLegs (evs.flatMap datedLegs)
 
 /-- 对任意事件清单渲染整份 .bean。样例清单见 examples/SampleEvents.lean。 -/
 def renderEvents (evs : List (Σ s, DatedEvent s)) : String :=
-  let opens := retailLeafOpens evs
+  let kernelOpens := emitOpenDirectives evs
+  let leafOpens := emitOpensFromLegs (evs.flatMap datedLeafLegs)
   let txns := evs.map fun ⟨_, d⟩ => renderEvent d.date d.event
-  String.intercalate "\n" ([beanHeader] ++ opens ++ [""] ++ txns)
+  String.intercalate "\n" ([beanFileConfig, "", kernelOpens, leafOpens, ""] ++ txns)
 
 /-! ## CSV 输入：经验层注入的文件形态 -/
 
