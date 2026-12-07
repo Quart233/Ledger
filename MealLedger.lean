@@ -31,6 +31,7 @@ inductive Account where
   | incomeSalary      -- Income:Salary
   | assetBank         -- Assets:Bank
   | liabilityCredit   -- Liabilities:CreditCard
+  | openingBalances   -- Equity:Opening-Balances（期初权益：非零期初经验公理的配平腿，见 Balance.mkOpeningEntry）
   deriving DecidableEq, Repr
 
 /-- 一条 posting：账户 + 金额（正数，单位分）。 -/

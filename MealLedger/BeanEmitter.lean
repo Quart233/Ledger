@@ -26,6 +26,7 @@ def accountName : Account → String
   | Account.incomeSalary     => "Income:Salary"
   | Account.assetBank        => "Assets:Bank"
   | Account.liabilityCredit  => "Liabilities:CreditCard"
+  | Account.openingBalances  => "Equity:Opening-Balances"
 
 /-- 分 → "35.00" 形式的金额串。金额用整数分，避免浮点误差。 -/
 def centsToStr (c : Nat) : String :=
