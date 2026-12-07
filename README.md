@@ -148,6 +148,36 @@ python reports/join_remarks.py # 读 ledger.bean + merchant_remarks.csv
 
 单笔平衡和方向约束由 `mkEntry` 在编译期给出。`bean-check` 复查过账，并用 `balance` 断言对着银行或库存给出的数字。会计恒等式和「期初 + 发生 = 期末」归 Lean 这一层，类型里还没有期间和期初余额。
 
+**两层各自的三元组**（上图按层组合的精确化；每条标注验证状态）
+
+```plain
+内核层（编译期已证，对任意事件成立）
+{P} e : Event s                        {P} ∃ m amt h, e = Event.expense m amt h
+{T} mkEntry e                              （h : m.sector ≠ .employer 已兑现）
+{Q} debit.amount = credit.amount       {T} mkEntry e
+    —— mkEntry_balanced               {Q} debit.account  ≠ Income:Salary
+                                       ∧   credit.account ≠ Income:Salary
+                                           —— expense_never_income
+
+bean-check 层（外部信任，文件级兜底）
+{P} ledger.bean 合法 ∧ balance 断言数字来自银行/库存
+{T} bean-check
+{Q} balance 断言 = 过账加总
+```
+
+中间的 emitter **没有自己的三元组，也不该有**：它对 bean-check 只是隐式担保
+（纯函数、无副作用、只搬运已平衡的 Entry），文件层的显式复查归 bean-check。
+这正是 AGENT.md「各层对外只能说这些」的要求——emitter 层只声称序列化，
+不声称它没检查过的性质。曾经试过把 emitter 层的金额守恒也升成定理，
+但那条定理只能对自制的镜像读取器陈述，对 bean-check 的真正判据
+（beancount 语法 + 过账加总）证不了任何东西，担保仍是隐式的，
+而已在 AGENT 循环里必跑的 bean-check 面前边际价值为零——已撤。
+
+唯一留在源头的防守是 CSV 适配层（parse，非 emitter）的两道卫生闸门，
+它们拒的是坏数据进门而非已成形的坏文件：商户名含双引号会打穿
+beancount 引号语法（parseLine 拒），expense 商户名含空格无法作
+叶子科目（parseRow 拒），被拒行不落盘、报错精确到行。
+
 ## 边界（必须诚实标注）
 
 DTT 保证的是「一旦承认美宜佳 ∈ retail，那么它绝不会出现在 Income 里」这条
