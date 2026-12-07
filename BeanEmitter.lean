@@ -112,14 +112,86 @@ def beanHeader : String := String.intercalate "\n"
   , "1970-01-01 open Liabilities:CreditCard  CNY"
   ]
 
-def renderAll : String :=
-  let opens := retailLeafOpens sampleEvents
-  let txns := sampleEvents.map fun ⟨_, d⟩ => renderEvent d.date d.event
+/--
+对任意事件清单渲染整份 .bean。sampleEvents 只是它的一组内置样例；
+真实输入走下面的 CSV 路径，内核与本函数不变。
+-/
+def renderEvents (evs : List (Σ s, DatedEvent s)) : String :=
+  let opens := retailLeafOpens evs
+  let txns := evs.map fun ⟨_, d⟩ => renderEvent d.date d.event
   String.intercalate "\n" ([beanHeader] ++ opens ++ [""] ++ txns)
+
+/-- 兼容旧入口：内置样例事件清单的渲染结果。 -/
+def renderAll : String := renderEvents sampleEvents
+
+/-! ## CSV 输入：经验层注入的文件形态 -/
+
+/--
+CSV → Event 的适配器。边界与旧分工一致：
+- 分类、日期、金额是经验层原始数据（全部是 String/Nat，不带证明）；
+- 证明在运行时构造：merchant 必须在 match 分支内以字面 sector 构造，
+  `rfl` / `by simp` 才能归约（.retail ≠ .employer 是构造子不相交，不依赖外部值）；
+- 准入失败返回 Except 错误，该行根本造不出 Event，不进入 renderEvents 的定义域。
+-/
+structure RawRow where
+  kind   : String          -- "expense" / "salary" / "creditRepay"
+  name   : String
+  sector : MerchantSector  -- 由 sectorFromString 从 CSV 字符串转换而来
+  date   : String
+  amt    : Nat             -- 单位分
+  deriving Repr
+
+/-- sector 字符串 → 枚举；不认识的值在这里就被拒，不带证明往下走。 -/
+def sectorFromString : String → Option MerchantSector
+  | "retail"     => some .retail
+  | "financial"  => some .financial
+  | "government" => some .government
+  | "employer"   => some .employer
+  | "person"     => some .person
+  | _            => none
+
+/-- 原始字段 → Event（带运行时构造的证明）。准入规则表在 match 里逐条兑现。 -/
+def parseRow (r : RawRow) : Except String (Σ s, DatedEvent s) :=
+  match r.kind, r.sector with
+  | "expense", .retail =>
+      let m : Merchant := { name := r.name, sector := .retail }
+      .ok ⟨_, { date := r.date, event := Event.expense m r.amt (by simp) }⟩
+  | "salary", .employer =>
+      let m : Merchant := { name := r.name, sector := .employer }
+      .ok ⟨_, { date := r.date, event := Event.salary m r.amt rfl }⟩
+  | "creditRepay", .financial =>
+      let m : Merchant := { name := r.name, sector := .financial }
+      .ok ⟨_, { date := r.date, event := Event.creditRepay m r.amt rfl }⟩
+  | _, _ => .error s!
+      "row rejected: kind={r.kind} name={r.name} sector={reprStr r.sector} (准入规则不匹配)"
+
+/-- 一行 CSV → RawRow；列数或金额格式不对即拒。 -/
+def parseLine (line : String) : Except String RawRow :=
+  let fs := line.splitOn "," |>.map String.trim
+  match fs, fs[4]?.bind String.toNat? with
+  | [kind, name, sector, date, _], some amt =>
+      match sectorFromString sector with
+      | some s => .ok { kind, name, sector := s, date, amt }
+      | none   => .error s!"row rejected: unknown sector \"{sector}\" ({line})"
+  | _, _ => .error s!"row rejected: need 5 columns kind,name,sector,date,amt ({line})"
+
+/-- CSV 全文 → 事件清单。首行表头自动跳过；任一行被拒则整体失败（all-or-nothing）。 -/
+def parseCsv (csv : String) : Except String (List (Σ s, DatedEvent s)) :=
+  let lines := csv.splitOn "\n" |>.map String.trim |>.filter (fun l => l != "")
+  let body := lines.drop 1  -- 首行固定为表头
+  body.mapM parseLine >>= fun rows => rows.mapM parseRow
 
 end MealLedger.BeanEmitter
 
-/-- 入口：把生成结果写出到 ledger.bean。`lean --run` 只认根命名空间的 `main`。 -/
+/--
+入口：从 events.csv 读入经验层数据，经内核构造 Event，再写出 ledger.bean。
+`lean --run` 只认根命名空间的 `main`；被拒行以非零码退出，账本不落盘。
+-/
 def main : IO Unit := do
-  IO.FS.writeFile "ledger.bean" MealLedger.BeanEmitter.renderAll
-  IO.println "written: ledger.bean"
+  match MealLedger.BeanEmitter.parseCsv (← IO.FS.readFile "events.csv") with
+  | .ok evs => do
+      IO.FS.writeFile "ledger.bean" (MealLedger.BeanEmitter.renderEvents evs)
+      IO.println "written: ledger.bean"
+  | .error e => do
+      IO.eprintln s!"csv rejected: {e}"
+      IO.Process.exit 1

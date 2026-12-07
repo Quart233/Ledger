@@ -1,0 +1,4 @@
+kind,name,sector,date,amt
+expense,美宜佳,retail,2026-12-01,3500
+salary,Acme Corp,employer,2026-12-05,800000
+creditRepay,招行代扣,financial,2026-12-06,3500
