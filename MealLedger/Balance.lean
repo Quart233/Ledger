@@ -169,4 +169,48 @@ theorem closable_example (m w : Merchant) (hm : m.sector ≠ .employer)
   simp [CanClose, balanceAfter, factEntry, mkEntry, deltaOf]
   omega
 
+/-! ## 带注销的依赖账本：现实注销的唯一准入通道
+
+规则表（禁令）：**余额非零的账户不得关户。**
+
+兑现方式：普通 `List LedgerFact` 的构造子引用不了前缀，所以把账本
+升级为以事实清单为索引的依赖类型——「现实注销」不是分录（不改任何
+账户余额），它携带关于索引（即前缀事实）的余额归零证明焊在流里。
+余额非零时证明项给不出来，类型检查器直接拒绝，与 mkEntry 的
+balanced 字段同一模式。
+
+注意：证明项只能在编译期已知的事实清单上兑现（decide / simp / omega）。
+运行时 CSV 数据没有注销准入通道——这正是设计意图：「卡已销户、离职」
+是外部现实事实，只能由人工作为编译期标注注入（或将来接入对账单
+核验流程），不能靠「某时刻余额恰好归零」自动猜出。
+-/
+
+/-- 依赖账本：索引就是它的事实清单；close 不产事实，索引保持不变。 -/
+inductive Ledger : List LedgerFact → Type where
+  | nil : Ledger []
+  | fact (f : LedgerFact) : {tl : List LedgerFact} → Ledger tl → Ledger (f :: tl)
+  | close (a : Account) : {tl : List LedgerFact} → Ledger tl → balanceAfter tl a = 0 → Ledger tl
+
+/-- 依赖账本的余额 = 其事实索引上的内核归约（注销不改索引，故不改余额）。 -/
+def Ledger.balance {fs : List LedgerFact} (_ : Ledger fs) (a : Account) : Int :=
+  balanceAfter fs a
+
+/-- 定理：注销不动余额——close 与其前缀账本共享事实索引，余额定义在索引上。 -/
+theorem Ledger.close_balance_eq (a : Account) {fs : List LedgerFact} (tl : Ledger fs)
+    (h : balanceAfter fs a = 0) :
+    (Ledger.close a tl h).balance a = tl.balance a := rfl
+
+/--
+例：非零期初公理 + 消费 + 等额工资后，Assets:Bank 归零，「现实注销」
+可焊进依赖账本。证明项由编译期计算兑现（对编译期已知的清单，
+CanClose 可 decide）。
+-/
+def closedLedgerExample (m w : Merchant) (hm : m.sector ≠ .employer)
+    (hw : w.sector = .employer) (amt : Nat) :
+    Ledger [LedgerFact.ev (Event.expense m amt hm), LedgerFact.ev (Event.salary w amt hw)] :=
+  Ledger.close Account.assetBank
+    (Ledger.fact (LedgerFact.ev (Event.expense m amt hm))
+      (Ledger.fact (LedgerFact.ev (Event.salary w amt hw)) Ledger.nil))
+    (by simp [balanceAfter, factEntry, mkEntry, deltaOf]; omega)
+
 end MealLedger
