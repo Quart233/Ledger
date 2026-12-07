@@ -9,7 +9,7 @@ import MealLedger.BeanEmitter
 def main : IO Unit := do
   match MealLedger.BeanEmitter.parseCsv (← IO.FS.readFile "events.csv") with
   | .ok evs => do
-      IO.FS.writeFile "ledger.bean" (MealLedger.BeanEmitter.renderEvents evs)
+      IO.FS.writeFile "ledger.bean" (MealLedger.BeanEmitter.renderEvents evs [])
       IO.println "written: ledger.bean"
   | .error e => do
       IO.eprintln s!"csv rejected: {e}"

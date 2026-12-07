@@ -162,17 +162,32 @@ def renderOpeningFact (date : String) (a : Account) (amt : Nat) : String :=
       , s!"  {accountName e.credit.account}  -{centsToStr e.credit.amount} CNY"
       , "" ]
 
-/-- 对任意经验层事实清单渲染整份 .bean。样例清单见 examples/SampleEvents.lean。 -/
-def renderEvents (facts : List DatedFact) : String :=
+/--
+渲染注销标注：AccountClosed（Account.lean，编译期经验公理）→ close 指令。
+内核只管余额归零证明（h_zero）；close 日期不早于末笔过账由 bean-check 兑现。
+-/
+def renderCloses (facts : List DatedFact)
+    (closes : List (Σ a : Account, AccountClosed (toKernelFacts facts) a)) : String :=
+  String.intercalate "\n" <| closes.map fun ⟨a, c⟩ => s!"{c.date} close {accountName a}"
+
+/--
+对任意经验层事实清单渲染整份 .bean；closes 是人工编译期标注的注销清单
+（样例见 examples/SampleEvents.lean）。运行时 CSV 路径没有注销准入通道
+（运行时数据给不出 CanClose 证明项），只能传空清单——这是设计意图。
+-/
+def renderEvents (facts : List DatedFact)
+    (closes : List (Σ a : Account, AccountClosed (toKernelFacts facts) a)) : String :=
   let kernelOpens := emitOpenDirectives facts
   let leafOpens := emitOpensFromLegs (facts.flatMap datedLeafLegs)
+  let closeDirs := renderCloses facts closes
   let openingTxns := facts.filterMap fun
     | .opening a date amt => some (renderOpeningFact date a amt)
     | .ev _ => none
   let txns := facts.filterMap fun
     | .ev ⟨_, d⟩ => some (renderEvent d.date d.event)
     | .opening _ _ _ => none
-  String.intercalate "\n" ([beanFileConfig, "", kernelOpens, leafOpens, ""] ++ openingTxns ++ txns)
+  String.intercalate "\n" ([beanFileConfig, "", kernelOpens, leafOpens, "", closeDirs, ""]
+    ++ openingTxns ++ txns)
 
 /-! ## CSV 输入：经验层注入的文件形态 -/
 
