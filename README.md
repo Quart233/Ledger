@@ -26,12 +26,14 @@ Pandas 消费期 join 外部维表做聚合，一样不落。
 | 文件 | 作用 |
 |---|---|
 | `MealLedger.lean` | 主代码：`MerchantSector` / `Event` / `Entry` / `mkEntry` + 定理 |
+| `MealLedger/Account.lean` | 账户声明层：账户↔Beancount 全名单一映射 + 账户生命周期编译期标注（`AccountClosed`，唯一注销入口） |
+| `MealLedger/Balance.lean` | 状态层：余额归约 `balanceAfter` 与「期初+发生=期末」定理、非零期初配平 `mkOpeningEntry`、依赖账本 `Ledger`（close 构造强制余额归零） |
 | `BadExample.lean` | 反例：试图让零售商户（美宜佳）发工资，预期类型检查失败 |
 | `BeanEmitter.lean` | `meal-entries` 入口：读 events.csv 写出 `ledger.bean` |
-| `MealLedger/BeanEmitter.lean` | 发射器本体：CSV → Event 适配器（证明运行时构造）+ 把已证明的 `Entry` 渲染成 Beancount 文本 |
-| `examples/SampleEvents.lean` | 示例 case：内置样例事件清单 `sampleEvents` 及其渲染 `renderAll`（`lake exe sample-events`） |
-| `events.csv` | 经验层事件清单（5 列：kind,name,sector,date,amt），账本的唯一外部输入 |
-| `lakefile.toml` | Lake 项目描述（仅用 Lean 核心，无外部依赖；含 `meal-entries` 可执行） |
+| `MealLedger/BeanEmitter.lean` | 发射器本体：CSV → 事实清单适配器（事件行 + opening 期初行，证明运行时构造）+ 渲染 `.bean`（open 派生、close 吃编译期标注） |
+| `examples/SampleEvents.lean` | 示例 case：完整生命周期（期初 → 交易 → 还清 → 销户）`sampleFacts` + 注销标注 `sampleCloses`（`lake exe sample-events`） |
+| `events.csv` | 经验层事实清单（5 列：kind,name,sector,date,amt）：事件行 + `opening` 行（非零期初公理，name=账户全名、sector 留空），账本的唯一外部输入 |
+| `lakefile.toml` | Lake 项目描述（仅用 Lean 核心，无外部依赖；含 `meal-entries` / `sample-events` 可执行） |
 | `lean-toolchain` | Lean 工具链版本锁定（lean4:v4.15.0） |
 
 ## 设计要点
@@ -76,6 +78,22 @@ Pandas 消费期 join 外部维表做聚合，一样不落。
    本身，运行期不做推理，只做证明的生产。副作用关在 `main : IO Unit` 薄壳里，
    T 的推理域全在纯函数空间，IO 只贡献 D。Haskell 给了形状，Lean 给了内容。
 
+7. **账本状态层：期初 + 发生 = 期末 已形式化为归约不变量**
+   （`MealLedger/Balance.lean`），账户生命周期两侧不对称地收口：
+   - `balanceAfter` + `balanceOf_foldl`：期末 = 期初 + Σ发生，对事实流归纳
+     一次证出；「首触即开户（隐式期初 0）」是推导不是公理——`balanceOf_foldState`
+     证明自动开户的状态归约与平凡归约同余额，所以 Beancount 的 open 声明
+     （含日期）由 emitter 从事实清单派生，无需人工标注；
+   - 非零期初是经验公理：数值来自对账单（CSV `opening` 行），内核不猜数，
+     只负责 `mkOpeningEntry` 把它配平成 Entry（权益腿固定 Equity:Opening-Balances，
+     负债欠款记贷方），平衡证明 `rfl` 即得；
+   - 注销不对称于开户：余额归零 ≠ 注销（本月花光 ≠ 银行销户，下月工资
+     还会打进来），`CanClose` 只是必要条件。依赖账本 `Ledger`（以事实清单
+     为索引）的 `close` 构造子与声明层 `AccountClosed` 标注都必须携带
+     余额归零证明——余额非零的关户构造不出来，与「美宜佳发不出工资」
+     同一堵墙；是否真的关户由人工编译期标注（`Account.lean`，唯一入口），
+     运行时 CSV 无注销准入通道，这是设计意图而非待办。
+
 ## 跑法
 
 ```bash
@@ -92,14 +110,15 @@ lake env lean BadExample.lean
 # （美宜佳的 sector 是 .retail。salary 的结果类型就是 Event .employer，
 #   失败点是给不出 retail = employer 这份证明。）
 
-# 3. 生成 Beancount 账本（从 events.csv 读入事件清单，任一行被拒则不落盘）
+# 3. 生成 Beancount 账本（从 events.csv 读入事实清单，任一行被拒则不落盘）
 lake build meal-entries
 ./.lake/build/bin/meal-entries # 或 lake exe meal-entries
                                # 或 lake env lean --run BeanEmitter.lean
 
-# 3b. 运行示例 case（内置样例事件清单，不依赖 events.csv）
+# 3b. 运行示例 case（内置样例，不依赖 events.csv）
 lake exe sample-events
-# 当前目录生成 ledger.bean，应与 ledger.expected.bean 一致
+# 完整生命周期：信用卡欠款期初 → 交易 → 2026-12-06 还清 →
+# 余额归零证明编译期兑现 → 人工标注 2026-12-31 销户 → close 指令
 
 # 4. 校验 + 查看
 bean-check ledger.bean         # 无输出 = 通过
@@ -141,17 +160,28 @@ python reports/join_remarks.py # 读 ledger.bean + merchant_remarks.csv
 
 ```plain
 [经验公理]   流水完整、商户归类正确           ← 不可证，黄金样例 + 人工
+             期初存量数值（对账单）           ← 不可证，经验公理，内核只配平
+             账户是否注销                     ← 不可证，人工编译期标注
      ↓
 [Lean 内核]  单笔平衡 + 方向约束              ← 已证，编译期
-             会计恒等式、期初 + 发生 = 期末    ← 归这一层，尚未形式化
+             期初 + 发生 = 期末               ← 已证，balanceOf_foldl 归纳
+             首触即开户 = 隐式期初 0          ← 已证，balanceOf_foldState
+             关户的可关性（CanClose）        ← 已证；余额非零则构造不出
      ↓
 [bean-check] balance 断言 = 过账加总          ← 运行期兜底
              断言金额来自银行 / 库存           ← 数字仍是经验输入
+             close 日期不早于末笔过账        ← 日期合法性，内核不管日期
      ↓
 [fava / join] 报表与细分                      ← 不参与证明
 ```
 
-单笔平衡和方向约束由 `mkEntry` 在编译期给出。`bean-check` 复查过账，并用 `balance` 断言对着银行或库存给出的数字。会计恒等式和「期初 + 发生 = 期末」归 Lean 这一层，类型里还没有期间和期初余额。
+单笔平衡和方向约束由 `mkEntry` 在编译期给出；「期初 + 发生 = 期末」已在
+`Balance.lean` 形式化为归约不变量（含非零期初：内核只负责把对账单给的数
+配平，不猜数）。注销两侧分工不对称：**open 是派生的**（首次触达即开户，
+日期从事实清单取首触/期初日），**close 是标注的**（`CanClose` 证明携带的
+必要条件 + 人工标注唯一入口 `AccountClosed`）；余额归零 ≠ 注销，归零时刻
+是事实流的函数而非账本事实。`bean-check` 复查过账，并用 `balance` 断言
+对着银行或库存给出的数字，另兕底 close 日期不早于末笔过账。
 
 **两层各自的三元组**（上图按层组合的精确化；每条标注验证状态）
 
