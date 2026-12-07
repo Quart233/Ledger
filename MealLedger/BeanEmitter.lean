@@ -5,29 +5,21 @@ BeanEmitter：把被证明过的内核产出的 Entry 渲染成 Beancount 文本
 - 分类（文本→Event）、日期、narration 属于经验层，由调用方注入；
 - 构造（Event→Entry）归 Lean 内核 mkEntry，已证 balanced；
 - 本文件只做「Entry → .bean 文本」的序列化，不碰业务判断。
-因此这里没有任何 IF 准入分支，只有 Account→字符串 的机械映射、
-金额格式化，以及把 merchant name 追加成 Expenses:Retail 叶子科目
-（纯展示层细化，不影响内核任何不变量）。
+因此这里没有任何 IF 准入分支，只有金额格式化、账户映射
+（已挪至 Account.lean，账户声明层），以及把 merchant name 追加成
+Expenses:Retail 叶子科目（纯展示层细化，不影响内核任何不变量）。
 叶子科目另写一条 open：Beancount 不把父账户的 open 继承给子账户，
 缺了它 bean-check 会报 unknown account。open 日期一律取该账户
 在事件清单里的首次出现日期（内核大科目与零售叶子同法，见 emitOpensFromLegs）。
 -/
 import MealLedger
+import MealLedger.Account
 import MealLedger.Balance
 import Std.Data.HashMap
 
 namespace MealLedger.BeanEmitter
 
 open MealLedger
-
-/-- Account → Beancount 账户全名（内核大科目，纯机械映射）。 -/
-def accountName : Account → String
-  | Account.expensesRetail   => "Expenses:Retail"
-  | Account.expensesShopping => "Expenses:Shopping"
-  | Account.incomeSalary     => "Income:Salary"
-  | Account.assetBank        => "Assets:Bank"
-  | Account.liabilityCredit  => "Liabilities:CreditCard"
-  | Account.openingBalances  => "Equity:Opening-Balances"
 
 /-- 分 → "35.00" 形式的金额串。金额用整数分，避免浮点误差。 -/
 def centsToStr (c : Nat) : String :=
@@ -207,15 +199,6 @@ def sectorFromString : String → Option MerchantSector
   | "employer"   => some .employer
   | "person"     => some .person
   | _            => none
-
-/-- 内核账户全名 → 枚举（opening 行用）；与 accountName 同一张映射表。 -/
-def accountFromString : String → Option Account
-  | "Expenses:Retail"        => some .expensesRetail
-  | "Expenses:Shopping"      => some .expensesShopping
-  | "Income:Salary"          => some .incomeSalary
-  | "Assets:Bank"            => some .assetBank
-  | "Liabilities:CreditCard" => some .liabilityCredit
-  | _                        => none
 
 /--
 原始字段 → DatedFact。准入规则表在 match 里逐条兑现：
