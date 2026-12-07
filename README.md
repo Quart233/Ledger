@@ -27,7 +27,9 @@ Pandas 消费期 join 外部维表做聚合，一样不落。
 |---|---|
 | `MealLedger.lean` | 主代码：`MerchantSector` / `Event` / `Entry` / `mkEntry` + 定理 |
 | `BadExample.lean` | 反例：试图让零售商户（美宜佳）发工资，预期类型检查失败 |
-| `BeanEmitter.lean` | CSV → Event 适配器（证明运行时构造）+ 把已证明的 `Entry` 渲染成 Beancount 文本，产出 `ledger.bean` |
+| `BeanEmitter.lean` | `meal-entries` 入口：读 events.csv 写出 `ledger.bean` |
+| `MealLedger/BeanEmitter.lean` | 发射器本体：CSV → Event 适配器（证明运行时构造）+ 把已证明的 `Entry` 渲染成 Beancount 文本 |
+| `examples/SampleEvents.lean` | 示例 case：内置样例事件清单 `sampleEvents` 及其渲染 `renderAll`（`lake exe sample-events`） |
 | `events.csv` | 经验层事件清单（5 列：kind,name,sector,date,amt），账本的唯一外部输入 |
 | `lakefile.toml` | Lake 项目描述（仅用 Lean 核心，无外部依赖；含 `meal-entries` 可执行） |
 | `lean-toolchain` | Lean 工具链版本锁定（lean4:v4.15.0） |
@@ -94,6 +96,9 @@ lake env lean BadExample.lean
 lake build meal-entries
 ./.lake/build/bin/meal-entries # 或 lake exe meal-entries
                                # 或 lake env lean --run BeanEmitter.lean
+
+# 3b. 运行示例 case（内置样例事件清单，不依赖 events.csv）
+lake exe sample-events
 # 当前目录生成 ledger.bean，应与 ledger.expected.bean 一致
 
 # 4. 校验 + 查看

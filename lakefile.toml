@@ -11,3 +11,9 @@ srcDir = "."
 name = "meal-entries"
 root = "BeanEmitter"
 
+# 示例 case：内置样例事件清单的渲染，独立于 CSV 主入口。
+[[lean_exe]]
+name = "sample-events"
+srcDir = "examples"
+root = "SampleEvents"
+

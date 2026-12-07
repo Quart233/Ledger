@@ -69,22 +69,10 @@ def eventMerchant : ∀ {s}, Event s → Merchant
 def renderEvent (date : String) : ∀ {s}, Event s → String
   | _, e => renderEntry date (eventMerchant e).name (mkEntry e)
 
-/-! ## 示例：三个事件走完整内核，产出一段真实 .bean -/
-
-def acmeCorp : Merchant := { name := "Acme Corp", sector := .employer }
-def cmbBank  : Merchant := { name := "招行代扣",  sector := .financial }
-
 /-- 一条待渲染的事件。日期是经验层信息，不进 Entry。 -/
 structure DatedEvent (s : MerchantSector) where
   date  : String
   event : Event s
-
-/-- 示例事件清单（经验层标注好的结果）。 -/
-def sampleEvents : List (Σ s, DatedEvent s) :=
-  [ ⟨_, { date := "2026-12-01", event := Event.expense meiyijia 3500 meiyijia_not_employer }⟩  -- 美宜佳 35.00
-  , ⟨_, { date := "2026-12-05", event := Event.salary acmeCorp 800000 rfl }⟩                  -- 工资 8000.00
-  , ⟨_, { date := "2026-12-06", event := Event.creditRepay cmbBank 3500 rfl }⟩                -- 信用卡还款 35.00
-  ]
 
 /-- 消费事件的商户名。只有这些名字会被拼进 Expenses:Retail 叶子。 -/
 def expenseMerchantName : (Σ s, DatedEvent s) → Option String
